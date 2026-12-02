@@ -1,138 +1,156 @@
-"""Treina o modelo linear com o conjunto de dados normalizado."""
-
-from pathlib import Path
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+# Carregamento e embaralhamento dos dados
+dados = pd.read_csv("dataset/prepared/normal/train_paraquedas.csv")
+dados = dados.sample(frac=1, random_state=42).reset_index(drop=True)
 
-# Parâmetros deste experimento. Permanecem locais a este perceptron.
+# Configuração da reprodutibilidade
 SEED = 42
-TAXA_APRENDIZADO = 0.0001
-MAX_EPOCAS = 500
-TAMANHO_LOTE = 32
-ERRO_ALVO = 0.05
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+
+# Configurações dos gráficos
+plt.rcParams["figure.figsize"] = (8, 4.5)
+plt.rcParams["axes.grid"] = True
+plt.rcParams["grid.alpha"] = 0.3
 
 
-def prever(entradas: np.ndarray, pesos: np.ndarray) -> np.ndarray:
-    """Calcula a saída linear para uma ou mais amostras."""
-    return entradas @ pesos
+# Calcula a saída do modelo a partir das entradas e dos pesos
+def prever(X, w):
+    return X @ w
 
 
-def treinar_epoca(lotes_x, lotes_y, pesos, taxa_aprendizado):
-    """Atualiza os pesos em mini-lotes e calcula o MSE da época."""
-    pesos = pesos.copy()
+# Executa uma época de treinamento e calcula o MSE
+def uma_epoca(X, y, w, lr):
 
-    for entradas_lote, alvos_lote in zip(lotes_x, lotes_y):
-        erros = alvos_lote - prever(entradas_lote, pesos)
-        gradiente = entradas_lote.T @ erros / len(alvos_lote)
-        pesos += taxa_aprendizado * gradiente
+    w = w.copy()
+    for i in range(len(y)):
+        erros = np.zeros(len(y[i]))
+        for j in range(len(y[i])):
+            z = X[i][j] @ w
+            y_hat = z
+            erro = y[i][j] - y_hat
+            erros[j] = erro
 
-    erros_finais = np.concatenate(
-        [alvos_lote - prever(entradas_lote, pesos)
-         for entradas_lote, alvos_lote in zip(lotes_x, lotes_y)]
-    )
-    return pesos, float(np.mean(erros_finais ** 2))
+        # Atualização dos pesos com base no gradiente médio do batch
+        gradiente = X[i].T @ erros / len(y[i])
+        w = w + lr * gradiente
+
+    # Cálculo do erro quadrático médio após a atualização dos pesos
+    size = 0
+    pos = 0
+    for i in range(len(y)):
+        size += len(y[i])
+
+    erros = np.zeros(size)
+    for i in range(len(y)):
+        for j in range(len(y[i])):
+            z = X[i][j] @ w
+            y_hat = z
+            erro = y[i][j] - y_hat
+            erros[pos] = erro
+            pos += 1
+
+    mse = np.mean(erros**2)
+
+    return w, mse
 
 
-def treinar_modelo(lotes_x, lotes_y):
-    """Treina este modelo com inicialização e histórico próprios."""
-    gerador = np.random.default_rng(SEED)
-    pesos = gerador.uniform(-1, 1, size=lotes_x[0].shape[1])
-    historico_erros = []
-    historico_pesos = [pesos.copy()]
+# Treinamento do perceptron, com armazenamento do histórico de erros e pesos
+def treinar_perceptron(X, y, lr=0.0001, n_epocas=500, seed=0, verbose=False):
 
-    for _ in range(MAX_EPOCAS):
-        pesos, mse = treinar_epoca(
-            lotes_x, lotes_y, pesos, TAXA_APRENDIZADO
-        )
-        historico_erros.append(mse)
-        historico_pesos.append(pesos.copy())
-        if mse <= ERRO_ALVO:
+    rng = np.random.default_rng(seed)
+    w = rng.uniform(-1, 1, size=X[0].shape[1])
+
+    hist_erros = []
+    hist_pesos = [w.copy()]
+
+    for ep in range(n_epocas):
+        w, mse = uma_epoca(X, y, w, lr)
+
+        hist_erros.append(mse)
+        hist_pesos.append(w.copy())
+
+        # Interrompe o treinamento caso o erro atinja o limite definido
+        if mse <= 0.05:
             break
 
-    return pesos, historico_erros, historico_pesos
+    return w, hist_erros, hist_pesos
 
 
-def carregar_dados(caminho, coluna_alvo="a"):
-    """Carrega o CSV, separa o alvo e acrescenta o termo bias."""
-    if not caminho.is_file():
-        raise FileNotFoundError(f"Dataset não encontrado: {caminho}")
+# Preparação das entradas e da variável alvo
+info = dados.select_dtypes(include=[np.number])
+info = info.drop(columns=["a"], errors="ignore").to_numpy()
 
-    dados = pd.read_csv(caminho)
-    if coluna_alvo not in dados.columns:
-        raise ValueError(f"A coluna-alvo '{coluna_alvo}' não existe no dataset.")
+# Adição da coluna de bias
+info = np.column_stack([info, np.ones(len(info))])
 
-    numericos = dados.select_dtypes(include=[np.number]).copy()
-    if numericos.empty:
-        raise ValueError("O dataset não contém colunas numéricas.")
-
-    alvos = numericos.pop(coluna_alvo).to_numpy(dtype=float)
-    entradas = numericos.to_numpy(dtype=float)
-    validas = np.isfinite(entradas).all(axis=1) & np.isfinite(alvos)
-    entradas, alvos = entradas[validas], alvos[validas]
-    if len(alvos) == 0:
-        raise ValueError("Não há amostras numéricas válidas para treinamento.")
-
-    entradas = np.column_stack((entradas, np.ones(len(entradas))))
-    nomes_atributos = list(numericos.columns) + ["bias"]
-    return entradas, alvos, nomes_atributos
+answr = np.array(dados["a"])
 
 
-def criar_lotes(entradas, alvos):
-    """Divide as amostras em mini-lotes; o último pode ser menor."""
-    lotes_x, lotes_y = [], []
-    for inicio in range(0, len(entradas), TAMANHO_LOTE):
-        fim = inicio + TAMANHO_LOTE
-        lotes_x.append(entradas[inicio:fim])
-        lotes_y.append(alvos[inicio:fim])
-    return lotes_x, lotes_y
+# Divisão dos dados em batches
+batch_size = 32
+
+batches_info = []
+batches_answr = []
+
+for inicio in range(0, len(info), batch_size):
+    fim = inicio + batch_size
+
+    batches_info.append(info[inicio:fim])
+    batches_answr.append(answr[inicio:fim])
 
 
-def gerar_graficos(historico_erros, historico_pesos, nomes_atributos):
-    """Plota o erro e a evolução dos pesos deste experimento."""
-    plt.rcParams["figure.figsize"] = (9, 5)
-    plt.rcParams["axes.grid"] = True
-    plt.rcParams["grid.alpha"] = 0.3
+# Treinamento do modelo
+w_and, hist_and, pesos_and = treinar_perceptron(
+    batches_info, batches_answr, lr=0.0001, n_epocas=500, seed=SEED, verbose=True
+)
 
-    plt.figure()
-    plt.plot(range(1, len(historico_erros) + 1), historico_erros, marker="o")
-    plt.xlabel("Época")
-    plt.ylabel("Erro quadrático médio (MSE)")
-    plt.title("MSE durante o treinamento — Dados normalizados")
-    plt.tight_layout()
-
-    pesos = np.asarray(historico_pesos)
-    plt.figure()
-    for indice, nome in enumerate(nomes_atributos):
-        plt.plot(range(len(pesos)), pesos[:, indice], label=f"w_{nome}")
-    plt.xlabel("Época")
-    plt.ylabel("Valor do peso")
-    plt.title("Evolução dos pesos — Dados normalizados")
-    plt.legend()
-    plt.tight_layout()
-    plt.show()
+print("\nPesos finais:", np.round(w_and, 3))
 
 
-def main():
-    raiz_projeto = Path(__file__).resolve().parent
-    caminho_dados = raiz_projeto / "dataset/prepared/normal/train_paraquedas.csv"
-    entradas, alvos, nomes_atributos = carregar_dados(caminho_dados)
+# Avaliação do modelo utilizando o conjunto de treinamento
+erros = np.zeros(len(answr))
 
-    # Embaralha as amostras de forma reprodutível neste experimento.
-    gerador = np.random.default_rng(SEED)
-    indices = gerador.permutation(len(alvos))
-    entradas, alvos = entradas[indices], alvos[indices]
+for i in range(len(info)):
+    z = info[i] @ w_and
+    erros[i] = answr[i] - z
 
-    lotes_x, lotes_y = criar_lotes(entradas, alvos)
-    pesos, historico_erros, historico_pesos = treinar_modelo(lotes_x, lotes_y)
-
-    previsoes = entradas @ pesos
-    mse_final = float(np.mean((alvos - previsoes) ** 2))
-    print(f"MSE final (Dados normalizados): {mse_final:.4f}")
-    gerar_graficos(historico_erros, historico_pesos, nomes_atributos)
+print(f"MSE: {np.mean(erros**2):.3f}")
 
 
-if __name__ == "__main__":
-    main()
+# Gráfico da evolução do erro durante o treinamento (MSE)
+plt.figure()
+plt.plot(range(1, len(hist_and) + 1), hist_and, marker="o")
+plt.xlabel("Época")
+plt.ylabel("MSE")
+plt.title("Evolução do erro durante o treinamento")
+plt.grid(True)
+plt.show()
+
+
+# Gráfico da evolução dos pesos durante o treinamento
+pesos = np.array(pesos_and)
+
+nomes_pesos = [
+    "w_" + coluna
+    for coluna in dados.select_dtypes(include=[np.number])
+    .drop(columns=["a"], errors="ignore")
+    .columns
+]
+nomes_pesos.append("bias")
+
+
+plt.figure()
+
+for i in range(pesos.shape[1]):
+    plt.plot(range(len(pesos)), pesos[:, i], marker="o", label=nomes_pesos[i])
+
+plt.xlabel("Época")
+plt.ylabel("Valor do peso")
+plt.title("Evolução dos pesos durante o treinamento")
+plt.legend()
+plt.grid(True)
+plt.show()
