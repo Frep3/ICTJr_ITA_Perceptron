@@ -12,6 +12,7 @@ validation = Path("./dataset/grupos/validation")
 
 tab1 = pd.DataFrame()
 tab2 = pd.DataFrame()
+values = "valores para resgatar o bias (gravidade):"
 
 arquivos1 = []
 arquivos2 = []
@@ -47,6 +48,10 @@ sigma2 = tab2.std().replace(0, np.nan)
 
 for column in tab1.columns:
     tab1[column] = (tab1[column] - mu1[column]) / sigma1[column]
+    if column == "a":
+        values = values.__add__("\nnmu_normal(a) =" + str(mu1[column]))
+        values = values.__add__("\nsigma_normal(a) =" + str(sigma1[column]))
+
 
 tab1.replace([np.inf, -np.inf], np.nan, inplace=True)
 tab1.dropna(inplace=True)
@@ -54,6 +59,9 @@ tab1.to_csv("dataset/prepared/normal/train_normal.csv", index=False)
 
 for column in tab2.columns:
     tab2[column] = (tab2[column] - mu2[column]) / sigma2[column]
+    if column == "a":
+        values = values.__add__("\nmu_paraquedas(a) =" + str(mu2[column]))
+        values = values.__add__("\nsigma_paraquedas(a) =" + str(sigma2[column]))
 
 tab2.replace([np.inf, -np.inf], np.nan, inplace=True)
 tab2.dropna(inplace=True)
@@ -140,3 +148,5 @@ for column in tab2.columns:
 tab2.replace([np.inf, -np.inf], np.nan, inplace=True)
 tab2.dropna(inplace=True)
 tab2.to_csv("dataset/prepared/normal/test_paraquedas.csv", index=False)
+
+Path("conversao.txt").write_text(values, encoding="utf-8")

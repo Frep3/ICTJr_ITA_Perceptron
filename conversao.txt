@@ -1,0 +1,5 @@
+valores para resgatar o bias (gravidade):
+nmu_normal(a) =-3.7175023655371167
+sigma_normal(a) =4.783574371727714
+mu_paraquedas(a) =-1.2264167059809137
+sigma_paraquedas(a) =1.8138345652349865
